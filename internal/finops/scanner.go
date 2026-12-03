@@ -60,6 +60,37 @@ func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int,
 	return findings, protectedSkipped, nil
 }
 
+func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int, error) {
+	out, err := engine.Client.DescribeVolumes(ctx, &ec2.DescribeVolumesInput{})
+	if err != nil {
+		return nil, 0, err
+	}
+	var findings []Finding
+	protectedSkipped := 0
+
+	for _, vol := range out.Volumes {
+		if vol.State != ec2types.VolumeStateAvailable || len(vol.Attachments) > 0 {
+			continue
+		}
+		volTags := tagsToMap(vol.Tags)
+		if engine.isProtected(volTags) {
+			protectedSkipped++
+			continue
+		}
+		sizeGiB := aws.ToInt32(vol.Size)
+		findings = append(findings, Finding{
+			ResourceType:               "ebs",
+			ResourceID:                 aws.ToString(vol.VolumeId),
+			Action:                     "delete_ebs",
+			Reason:                     "Unattached EBS volume",
+			EstimatedMonthlySavingsUSD: float64(sizeGiB) * 0.08,
+			Tags:                       volTags,
+		})
+	}
+
+	return findings, protectedSkipped, nil
+}
+
 func tagsToMap(tags []ec2types.Tag) map[string]string {
 	tempMap := make(map[string]string, len(tags))
 	for _, t := range tags {

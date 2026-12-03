@@ -11,10 +11,14 @@ import (
 
 type mockEC2 struct {
 	addresses []ec2types.Address
+	volumes   []ec2types.Volume
 }
 
 func (m *mockEC2) DescribeAddresses(ctx context.Context, params *ec2.DescribeAddressesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeAddressesOutput, error) {
 	return &ec2.DescribeAddressesOutput{Addresses: m.addresses}, nil
+}
+func (m *mockEC2) DescribeVolumes(ctx context.Context, params *ec2.DescribeVolumesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeVolumesOutput, error) {
+	return &ec2.DescribeVolumesOutput{Volumes: m.volumes}, nil
 }
 
 func TestScanUnassociatedEIPs(t *testing.T) {
@@ -52,5 +56,44 @@ func TestScanUnassociatedEIPs(t *testing.T) {
 	}
 	if skipped != 1 {
 		t.Fatalf("1 korumali EIP atlanmaliydi, gelen: %d", skipped)
+	}
+}
+
+func TestScanUnattachedVolumes(t *testing.T) {
+	mock := &mockEC2{
+		volumes: []ec2types.Volume{
+			{
+				VolumeId: aws.String("vol-dev"),
+				State:    ec2types.VolumeStateAvailable,
+				Size:     aws.Int32(20),
+			},
+			{
+				VolumeId: aws.String("vol-used"),
+				State:    ec2types.VolumeStateInUse,
+				Size:     aws.Int32(30),
+			},
+			{
+				VolumeId: aws.String("vol-exempt"),
+				State:    ec2types.VolumeStateAvailable,
+				Tags: []ec2types.Tag{
+					{Key: aws.String("opsguard:exempt"), Value: aws.String("true")},
+				},
+			},
+		},
+	}
+
+	engine := &Engine{
+		Client: mock,
+		Config: Config{ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+	findings, skipped, err := engine.ScanUnattachedVolumes(context.Background())
+	if err != nil {
+		t.Fatalf("beklenmeyen hata: %v", err)
+	}
+	if len(findings) != 1 || findings[0].ResourceID != "vol-dev" {
+		t.Fatalf("sadece vol-dev bekleniyordu, gelen: %+v", findings)
+	}
+	if skipped != 1 {
+		t.Fatalf("1 korumali vol atlanmaliydi, gelen: %d", skipped)
 	}
 }

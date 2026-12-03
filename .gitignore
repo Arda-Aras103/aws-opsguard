@@ -1,0 +1,15 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+
+build/
+bootstrap
+*.zip
+
+
+.env
+.env.*
+*.pem
+*.key

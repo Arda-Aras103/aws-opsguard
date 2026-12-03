@@ -1,0 +1,15 @@
+package finops
+
+type Config struct {
+	ProtectedEnv string `json:"protected_env"`
+	ExemptTagKey string `json:"exempt_tag_key"`
+}
+
+type Finding struct {
+	ResourceType               string            `json:"resource_type"`
+	ResourceID                 string            `json:"resource_id"`
+	Action                     string            `json:"action"`
+	Reason                     string            `json:"reason"`
+	EstimatedMonthlySavingsUSD float64           `json:"estimated_monthly_savings_usd"`
+	Tags                       map[string]string `json:"tags"`
+}

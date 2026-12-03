@@ -12,6 +12,7 @@ import (
 type mockEC2 struct {
 	addresses []ec2types.Address
 	volumes   []ec2types.Volume
+	instances []ec2types.Instance
 }
 
 func (m *mockEC2) DescribeAddresses(ctx context.Context, params *ec2.DescribeAddressesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeAddressesOutput, error) {
@@ -19,6 +20,10 @@ func (m *mockEC2) DescribeAddresses(ctx context.Context, params *ec2.DescribeAdd
 }
 func (m *mockEC2) DescribeVolumes(ctx context.Context, params *ec2.DescribeVolumesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeVolumesOutput, error) {
 	return &ec2.DescribeVolumesOutput{Volumes: m.volumes}, nil
+}
+
+func (m *mockEC2) DescribeInstances(ctx context.Context, params *ec2.DescribeInstancesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error) {
+	return &ec2.DescribeInstancesOutput{Reservations: []ec2types.Reservation{{Instances: m.instances}}}, nil
 }
 
 func TestScanUnassociatedEIPs(t *testing.T) {
@@ -95,5 +100,52 @@ func TestScanUnattachedVolumes(t *testing.T) {
 	}
 	if skipped != 1 {
 		t.Fatalf("1 korumali vol atlanmaliydi, gelen: %d", skipped)
+	}
+}
+
+func TestScanIdleInstances(t *testing.T) {
+	mock := &mockEC2{
+		instances: []ec2types.Instance{
+			{
+				InstanceId: aws.String("i-dev"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags: []ec2types.Tag{
+					{Key: aws.String("env"), Value: aws.String("dev")},
+				},
+			},
+			{
+				InstanceId: aws.String("i-stopped"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameStopped},
+				Tags: []ec2types.Tag{
+					{Key: aws.String("env"), Value: aws.String("dev")},
+				},
+			},
+			{
+				InstanceId: aws.String("i-prod"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags: []ec2types.Tag{
+					{Key: aws.String("env"), Value: aws.String("prod")},
+				},
+			},
+			{
+				InstanceId: aws.String("i-untagged"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+			},
+		},
+	}
+
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+	findings, skipped, err := engine.ScanIdleInstances(context.Background())
+	if err != nil {
+		t.Fatalf("beklenmeyen hata: %v", err)
+	}
+	if len(findings) != 1 || findings[0].ResourceID != "i-dev" {
+		t.Fatalf("sadece i-dev bekleniyordu, gelen: %+v", findings)
+	}
+	if skipped != 1 {
+		t.Fatalf("1 korumali EC2 atlanmaliydi, gelen: %d", skipped)
 	}
 }

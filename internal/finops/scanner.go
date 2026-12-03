@@ -28,6 +28,15 @@ func (engine *Engine) isProtected(tags map[string]string) bool {
 	return false
 }
 
+func (engine *Engine) isTargetEnv(tags map[string]string) bool {
+	for k, v := range tags {
+		if (equal(k, "env") || equal(k, "Environment")) && equal(v, engine.Config.TargetEnv) {
+			return true
+		}
+	}
+	return false
+}
+
 func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int, error) {
 
 	out, err := engine.Client.DescribeAddresses(ctx, &ec2.DescribeAddressesInput{})
@@ -86,6 +95,42 @@ func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int
 			EstimatedMonthlySavingsUSD: float64(sizeGiB) * 0.08,
 			Tags:                       volTags,
 		})
+	}
+
+	return findings, protectedSkipped, nil
+}
+
+func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, error) {
+	out, err := engine.Client.DescribeInstances(ctx, &ec2.DescribeInstancesInput{})
+	if err != nil {
+		return nil, 0, err
+	}
+	var findings []Finding
+	protectedSkipped := 0
+
+	for _, res := range out.Reservations {
+		for _, inst := range res.Instances {
+			if inst.State == nil || inst.State.Name != ec2types.InstanceStateNameRunning {
+				continue
+			}
+
+			instTags := tagsToMap(inst.Tags)
+			if engine.isProtected(instTags) {
+				protectedSkipped++
+				continue
+			}
+
+			if engine.isTargetEnv(instTags) {
+				findings = append(findings, Finding{
+					ResourceType:               "ec2",
+					ResourceID:                 aws.ToString(inst.InstanceId),
+					Action:                     "stop_ec2",
+					Reason:                     "Stop ec2",
+					EstimatedMonthlySavingsUSD: 6.13,
+					Tags:                       instTags,
+				})
+			}
+		}
 	}
 
 	return findings, protectedSkipped, nil

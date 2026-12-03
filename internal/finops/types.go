@@ -3,6 +3,7 @@ package finops
 type Config struct {
 	ProtectedEnv string `json:"protected_env"`
 	ExemptTagKey string `json:"exempt_tag_key"`
+	TargetEnv    string `json:"target_env"`
 }
 
 type Finding struct {

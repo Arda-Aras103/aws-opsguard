@@ -11,5 +11,6 @@ bootstrap
 
 .env
 .env.*
+.envrc
 *.pem
 *.key

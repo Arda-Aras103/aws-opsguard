@@ -14,3 +14,10 @@ type Finding struct {
 	EstimatedMonthlySavingsUSD float64           `json:"estimated_monthly_savings_usd"`
 	Tags                       map[string]string `json:"tags"`
 }
+
+type Report struct {
+	Findings                   []Finding `json:"findings"`
+	TotalFindings              int       `json:"total_findings"`
+	ProtectedSkippedCount      int       `json:"protected_skipped_count"`
+	EstimatedMonthlySavingsUSD float64   `json:"estimated_monthly_savings_usd"`
+}

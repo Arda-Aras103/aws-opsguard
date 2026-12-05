@@ -2,6 +2,7 @@ package finops
 
 import (
 	"context"
+	"math"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -48,7 +49,7 @@ func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int,
 	protectedSkipped := 0
 
 	for _, addr := range out.Addresses {
-		if addr.AssociationId != nil || addr.NetworkInterfaceId != nil {
+		if aws.ToString(addr.AssociationId) != "" || aws.ToString(addr.NetworkInterfaceId) != "" {
 			continue
 		}
 		addrTags := tagsToMap(addr.Tags)
@@ -134,6 +135,39 @@ func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, er
 	}
 
 	return findings, protectedSkipped, nil
+}
+func (engine *Engine) Inspect(ctx context.Context) (Report, error) {
+	eipFindings, eipSkipped, err := engine.ScanUnassociatedEIPs(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+
+	ebsFindings, ebsSkipped, err := engine.ScanUnattachedVolumes(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+
+	ec2Findings, ec2Skipped, err := engine.ScanIdleInstances(ctx)
+	if err != nil {
+		return Report{}, err
+	}
+
+	var allFindings []Finding
+	allFindings = append(allFindings, eipFindings...)
+	allFindings = append(allFindings, ebsFindings...)
+	allFindings = append(allFindings, ec2Findings...)
+
+	totalSavings := 0.0
+	for _, f := range allFindings {
+		totalSavings += f.EstimatedMonthlySavingsUSD
+	}
+
+	return Report{
+		Findings:                   allFindings,
+		TotalFindings:              len(allFindings),
+		ProtectedSkippedCount:      eipSkipped + ebsSkipped + ec2Skipped,
+		EstimatedMonthlySavingsUSD: math.Round(totalSavings*100) / 100,
+	}, nil
 }
 
 func tagsToMap(tags []ec2types.Tag) map[string]string {

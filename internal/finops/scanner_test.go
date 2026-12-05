@@ -149,3 +149,44 @@ func TestScanIdleInstances(t *testing.T) {
 		t.Fatalf("1 korumali EC2 atlanmaliydi, gelen: %d", skipped)
 	}
 }
+
+func TestInspect(t *testing.T) {
+	mock := &mockEC2{
+		addresses: []ec2types.Address{
+			{AllocationId: aws.String("eipalloc-dev")},
+			{
+				AllocationId: aws.String("eipalloc-prod"),
+				Tags:         []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("prod")}},
+			},
+		},
+		volumes: []ec2types.Volume{
+			{VolumeId: aws.String("vol-dev"), State: ec2types.VolumeStateAvailable, Size: aws.Int32(20)},
+		},
+		instances: []ec2types.Instance{
+			{
+				InstanceId: aws.String("i-dev"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("dev")}},
+			},
+		},
+	}
+
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	report, err := engine.Inspect(context.Background())
+	if err != nil {
+		t.Fatalf("beklenmeyen hata: %v", err)
+	}
+	if report.TotalFindings != 3 {
+		t.Fatalf("3 finding bekleniyordu, gelen: %d", report.TotalFindings)
+	}
+	if report.ProtectedSkippedCount != 1 {
+		t.Fatalf("1 korumali atlanmaliydi, gelen: %d", report.ProtectedSkippedCount)
+	}
+	if report.EstimatedMonthlySavingsUSD != 11.38 {
+		t.Fatalf("11.38 bekleniyordu, gelen: %.2f", report.EstimatedMonthlySavingsUSD)
+	}
+}

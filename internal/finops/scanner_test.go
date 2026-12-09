@@ -13,6 +13,11 @@ type mockEC2 struct {
 	addresses []ec2types.Address
 	volumes   []ec2types.Volume
 	instances []ec2types.Instance
+
+	releasedEIPs     []string
+	deletedVolumes   []string
+	stoppedInstances []string
+	deleteErr        map[string]error
 }
 
 func (m *mockEC2) DescribeAddresses(ctx context.Context, params *ec2.DescribeAddressesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeAddressesOutput, error) {
@@ -24,6 +29,25 @@ func (m *mockEC2) DescribeVolumes(ctx context.Context, params *ec2.DescribeVolum
 
 func (m *mockEC2) DescribeInstances(ctx context.Context, params *ec2.DescribeInstancesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error) {
 	return &ec2.DescribeInstancesOutput{Reservations: []ec2types.Reservation{{Instances: m.instances}}}, nil
+}
+
+func (m *mockEC2) ReleaseAddress(ctx context.Context, params *ec2.ReleaseAddressInput, optFns ...func(*ec2.Options)) (*ec2.ReleaseAddressOutput, error) {
+	m.releasedEIPs = append(m.releasedEIPs, aws.ToString(params.AllocationId))
+	return &ec2.ReleaseAddressOutput{}, nil
+}
+
+func (m *mockEC2) DeleteVolume(ctx context.Context, params *ec2.DeleteVolumeInput, optFns ...func(*ec2.Options)) (*ec2.DeleteVolumeOutput, error) {
+	id := aws.ToString(params.VolumeId)
+	if err, ok := m.deleteErr[id]; ok {
+		return nil, err
+	}
+	m.deletedVolumes = append(m.deletedVolumes, id)
+	return &ec2.DeleteVolumeOutput{}, nil
+}
+
+func (m *mockEC2) StopInstances(ctx context.Context, params *ec2.StopInstancesInput, optFns ...func(*ec2.Options)) (*ec2.StopInstancesOutput, error) {
+	m.stoppedInstances = append(m.stoppedInstances, params.InstanceIds...)
+	return &ec2.StopInstancesOutput{}, nil
 }
 
 func TestScanUnassociatedEIPs(t *testing.T) {

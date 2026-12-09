@@ -21,3 +21,11 @@ type Report struct {
 	ProtectedSkippedCount      int       `json:"protected_skipped_count"`
 	EstimatedMonthlySavingsUSD float64   `json:"estimated_monthly_savings_usd"`
 }
+
+type ActionResult struct {
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id"`
+	Action       string `json:"action"`
+	Status       string `json:"status"`
+	Message      string `json:"message"`
+}

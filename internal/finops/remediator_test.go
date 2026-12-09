@@ -1,0 +1,92 @@
+package finops
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestRemediateDryRun(t *testing.T) {
+	mock := &mockEC2{}
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	findings := []Finding{
+		{ResourceType: "eip", ResourceID: "eipalloc-1", Action: "release_eip"},
+		{ResourceType: "ebs", ResourceID: "vol-1", Action: "delete_ebs"},
+		{ResourceType: "ec2", ResourceID: "i-1", Action: "stop_ec2"},
+	}
+
+	results := engine.Remediate(context.Background(), findings, true)
+
+	if len(mock.releasedEIPs) != 0 || len(mock.deletedVolumes) != 0 || len(mock.stoppedInstances) != 0 {
+		t.Fatalf("dry-run modunda hicbir AWS degisikligi yapilmamaliydi")
+	}
+	if len(results) != 3 {
+		t.Fatalf("3 sonuc bekleniyordu, gelen: %d", len(results))
+	}
+	for _, r := range results {
+		if r.Status != "skipped_dry_run" {
+			t.Fatalf("skipped_dry_run bekleniyordu, gelen: %s (%s)", r.Status, r.ResourceID)
+		}
+	}
+}
+
+func TestRemediateActiveProtectsProdAndContinuesOnError(t *testing.T) {
+	mock := &mockEC2{
+		deleteErr: map[string]error{
+			"vol-denied": errors.New("AccessDeniedException: explicit deny"),
+		},
+	}
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	findings := []Finding{
+		{
+			ResourceType: "eip",
+			ResourceID:   "eipalloc-dev",
+			Action:       "release_eip",
+			Tags:         map[string]string{"env": "dev"},
+		},
+		{
+			ResourceType: "ebs",
+			ResourceID:   "vol-denied",
+			Action:       "delete_ebs",
+		},
+		{
+			ResourceType: "ec2",
+			ResourceID:   "i-prod",
+			Action:       "stop_ec2",
+			Tags:         map[string]string{"env": "prod"},
+		},
+		{
+			ResourceType: "ec2",
+			ResourceID:   "i-dev",
+			Action:       "stop_ec2",
+			Tags:         map[string]string{"env": "dev"},
+		},
+	}
+
+	results := engine.Remediate(context.Background(), findings, false)
+
+	if len(results) != 4 {
+		t.Fatalf("4 sonuc bekleniyordu, gelen: %d", len(results))
+	}
+	if results[0].Status != "remediated" || results[1].Status != "failed" ||
+		results[2].Status != "skipped_protected" || results[3].Status != "remediated" {
+		t.Fatalf("beklenmeyen sonuclar: %+v", results)
+	}
+	if len(mock.releasedEIPs) != 1 || mock.releasedEIPs[0] != "eipalloc-dev" {
+		t.Fatalf("sadece eipalloc-dev silinmeliydi, gelen: %v", mock.releasedEIPs)
+	}
+	if len(mock.deletedVolumes) != 0 {
+		t.Fatalf("vol-denied silinmemeliydi, gelen: %v", mock.deletedVolumes)
+	}
+	if len(mock.stoppedInstances) != 1 || mock.stoppedInstances[0] != "i-dev" {
+		t.Fatalf("sadece i-dev durdurulmaliydi (i-prod korunmali), gelen: %v", mock.stoppedInstances)
+	}
+}

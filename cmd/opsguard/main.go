@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log"
 
@@ -12,6 +13,8 @@ import (
 )
 
 func main() {
+	apply := flag.Bool("apply", false, "Gerçek temizlik aksiyonlarını uygula (varsayılan: dry-run)")
+	flag.Parse()
 	ctx := context.Background()
 
 	// 1) AWS baglantisini yukle (bolge: eu-central-1)
@@ -41,5 +44,10 @@ func main() {
 
 	for _, f := range report.Findings {
 		fmt.Printf("- [%s] %s -> %s ($%.2f/ay)\n", f.ResourceType, f.ResourceID, f.Action, f.EstimatedMonthlySavingsUSD)
+	}
+	dryRun := !*apply
+	results := engine.Remediate(ctx, report.Findings, dryRun)
+	for _, r := range results {
+		fmt.Printf("=> [%s] %s -> %s (%s)\n", r.ResourceType, r.ResourceID, r.Status, r.Message)
 	}
 }

@@ -17,13 +17,11 @@ func main() {
 	flag.Parse()
 	ctx := context.Background()
 
-	// 1) AWS baglantisini yukle (bolge: eu-central-1)
 	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("eu-central-1"))
 	if err != nil {
 		log.Fatalf("aws config hatasi: %v", err)
 	}
 
-	// 2) Senin yazdigin Engine'e gercek EC2 istemcisini ver
 	engine := &finops.Engine{
 		Client: ec2.NewFromConfig(awsCfg),
 		Config: finops.Config{
@@ -33,7 +31,6 @@ func main() {
 		},
 	}
 
-	// 3) Taramayi calistir ve sonucu ekrana bas
 	report, err := engine.Inspect(ctx)
 	if err != nil {
 		log.Fatalf("tarama hatasi: %v", err)

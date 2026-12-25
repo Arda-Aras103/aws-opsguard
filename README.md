@@ -1,8 +1,11 @@
 # AWS OpsGuard
 
+[![CI](https://github.com/Arda-Aras103/aws-opsguard/actions/workflows/ci.yml/badge.svg)](https://github.com/Arda-Aras103/aws-opsguard/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A lightweight **FinOps scanner and guarded remediator** written in Go (`aws-sdk-go-v2`) to detect and safely clean up forgotten AWS lab/dev resources before they cause unexpected billing surprises.
 
-Built with **dry-run defaults**, **defense-in-depth tag guardrails**, and an interface-driven `EC2API` design for fast offline unit testing.
+Built with **dry-run defaults**, **defense-in-depth tag guardrails**, and an interface-driven `EC2API` design for fast offline unit testing. Read the full walkthrough on [AWS Builder Center](https://builder.aws.com/content/3MvD758HRRwjCDaPA6iokBvrspd/how-i-built-aws-opsguard-in-go-to-catch-forgotten-lab-resources).
 
 ## Architecture
 

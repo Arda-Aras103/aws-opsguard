@@ -90,3 +90,36 @@ func TestRemediateActiveProtectsProdAndContinuesOnError(t *testing.T) {
 		t.Fatalf("sadece i-dev durdurulmaliydi (i-prod korunmali), gelen: %v", mock.stoppedInstances)
 	}
 }
+
+func TestRemediateUnsupportedResourceType(t *testing.T) {
+	mock := &mockEC2{}
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	findings := []Finding{
+		{
+			ResourceType: "rds",
+			ResourceID:   "db-unused-1",
+			Action:       "delete_rds",
+			Tags:         map[string]string{"env": "dev"},
+		},
+	}
+
+	results := engine.Remediate(context.Background(), findings, false)
+
+	if len(results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(results))
+	}
+	if results[0].Status != "failed" {
+		t.Fatalf("expected status failed, got %s", results[0].Status)
+	}
+	wantMsg := "unsupported resource type: rds"
+	if results[0].Message != wantMsg {
+		t.Fatalf("expected message %q, got %q", wantMsg, results[0].Message)
+	}
+	if len(mock.releasedEIPs) != 0 || len(mock.deletedVolumes) != 0 || len(mock.stoppedInstances) != 0 {
+		t.Fatalf("expected no AWS calls for unsupported resource type")
+	}
+}

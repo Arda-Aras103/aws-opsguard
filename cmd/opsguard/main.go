@@ -13,13 +13,13 @@ import (
 )
 
 func main() {
-	apply := flag.Bool("apply", false, "Gerçek temizlik aksiyonlarını uygula (varsayılan: dry-run)")
+	apply := flag.Bool("apply", false, "Apply remediation actions (default: dry-run)")
 	flag.Parse()
 	ctx := context.Background()
 
 	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("eu-central-1"))
 	if err != nil {
-		log.Fatalf("aws config hatasi: %v", err)
+		log.Fatalf("load aws config: %v", err)
 	}
 
 	engine := &finops.Engine{
@@ -33,14 +33,14 @@ func main() {
 
 	report, err := engine.Inspect(ctx)
 	if err != nil {
-		log.Fatalf("tarama hatasi: %v", err)
+		log.Fatalf("inspect failed: %v", err)
 	}
 
-	fmt.Printf("Toplam bulgu: %d | Korunan: %d | Tahmini tasarruf: $%.2f/ay\n",
+	fmt.Printf("Total findings: %d | Protected skipped: %d | Estimated savings: $%.2f/month\n",
 		report.TotalFindings, report.ProtectedSkippedCount, report.EstimatedMonthlySavingsUSD)
 
 	for _, f := range report.Findings {
-		fmt.Printf("- [%s] %s -> %s ($%.2f/ay)\n", f.ResourceType, f.ResourceID, f.Action, f.EstimatedMonthlySavingsUSD)
+		fmt.Printf("- [%s] %s -> %s ($%.2f/month)\n", f.ResourceType, f.ResourceID, f.Action, f.EstimatedMonthlySavingsUSD)
 	}
 	dryRun := !*apply
 	results := engine.Remediate(ctx, report.Findings, dryRun)

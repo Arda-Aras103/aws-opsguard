@@ -2,6 +2,7 @@ package finops
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -35,6 +36,8 @@ func (engine *Engine) Remediate(ctx context.Context, findings []Finding, dryRun 
 			_, err = engine.Client.DeleteVolume(ctx, &ec2.DeleteVolumeInput{VolumeId: aws.String(fin.ResourceID)})
 		case "ec2":
 			_, err = engine.Client.StopInstances(ctx, &ec2.StopInstancesInput{InstanceIds: []string{fin.ResourceID}})
+		default:
+			err = fmt.Errorf("unsupported resource type: %s", fin.ResourceType)
 		}
 
 		if err != nil {

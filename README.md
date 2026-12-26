@@ -57,7 +57,7 @@ just build  # go build ./...
 aws-opsguard/
 ├── cmd/
 │   ├── opsguard/      # Local CLI entrypoint (--apply flag, dry-run default)
-│   └── lambda/        # AWS Lambda request/response types (WIP)
+│   └── lambda/        # AWS Lambda handler (inspect and remediate modes, dry-run default)
 ├── internal/
 │   └── finops/        # Scanner, guarded remediator, EC2API interface & unit tests
 ├── docs/

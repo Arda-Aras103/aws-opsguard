@@ -36,8 +36,11 @@ cd aws-opsguard
 # Run unit tests offline
 go test -v ./...
 
-# Safe dry-run scan in eu-central-1 (no resources modified)
+# Safe dry-run scan (uses AWS_REGION/profile, falls back to eu-central-1)
 go run ./cmd/opsguard
+
+# Override region or emit machine-readable JSON for CI/CD
+go run ./cmd/opsguard --region us-east-1 --json
 
 # Apply remediation only after reviewing dry-run output
 go run ./cmd/opsguard --apply
@@ -67,6 +70,6 @@ aws-opsguard/
 
 ## Roadmap
 
-- Complete `cmd/lambda` handler (`provided.al2023`, ARM64)
+- ~~Complete `cmd/lambda` handler (`provided.al2023`, ARM64)~~ ✅
 - Terraform module (`EventBridge Scheduler` → `Step Functions` → `Lambda` + `DynamoDB` audit log + `SNS` notifications + IAM `Explicit Deny` on `env=prod`)
 - Playbook B: SSM-based self-healing without opening SSH port 22

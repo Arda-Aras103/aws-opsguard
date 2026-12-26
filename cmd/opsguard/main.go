@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
-	"log"
+	"io"
+	"os"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -12,39 +14,107 @@ import (
 	"github.com/Arda-Aras103/aws-opsguard/internal/finops"
 )
 
-func main() {
-	apply := flag.Bool("apply", false, "Apply remediation actions (default: dry-run)")
-	flag.Parse()
-	ctx := context.Background()
+const defaultFallbackRegion = "eu-central-1"
 
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion("eu-central-1"))
-	if err != nil {
-		log.Fatalf("load aws config: %v", err)
+type cliOutput struct {
+	Region  string                `json:"region"`
+	DryRun  bool                  `json:"dry_run"`
+	Report  finops.Report         `json:"report"`
+	Results []finops.ActionResult `json:"results"`
+}
+
+type engineFactory func(ctx context.Context, region string, cfg finops.Config) (*finops.Engine, string, error)
+
+func defaultEngineFactory(ctx context.Context, region string, cfg finops.Config) (*finops.Engine, string, error) {
+	var loadOpts []func(*awsconfig.LoadOptions) error
+	if region != "" {
+		loadOpts = append(loadOpts, awsconfig.WithRegion(region))
 	}
 
-	engine := &finops.Engine{
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, loadOpts...)
+	if err != nil {
+		return nil, "", fmt.Errorf("load aws config: %w", err)
+	}
+	if awsCfg.Region == "" {
+		awsCfg.Region = defaultFallbackRegion
+	}
+
+	return &finops.Engine{
 		Client: ec2.NewFromConfig(awsCfg),
-		Config: finops.Config{
-			TargetEnv:    "dev",
-			ProtectedEnv: "prod",
-			ExemptTagKey: "opsguard:exempt",
-		},
+		Config: cfg,
+	}, awsCfg.Region, nil
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, factory engineFactory) error {
+	fs := flag.NewFlagSet("opsguard", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	apply := fs.Bool("apply", false, "Apply remediation actions (default: dry-run)")
+	region := fs.String("region", "", "AWS region override (defaults to AWS config/env, fallback eu-central-1)")
+	targetEnv := fs.String("target-env", "dev", "Environment tag value targeted for idle EC2 stop")
+	protectedEnv := fs.String("protected-env", "prod", "Environment tag value always skipped")
+	exemptTag := fs.String("exempt-tag", "opsguard:exempt", "Tag key that exempts resources when set to true")
+	jsonOut := fs.Bool("json", false, "Emit report and remediation results as JSON")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg := finops.Config{
+		TargetEnv:    *targetEnv,
+		ProtectedEnv: *protectedEnv,
+		ExemptTagKey: *exemptTag,
+	}
+
+	engine, resolvedRegion, err := factory(ctx, *region, cfg)
+	if err != nil {
+		return err
 	}
 
 	report, err := engine.Inspect(ctx)
 	if err != nil {
-		log.Fatalf("inspect failed: %v", err)
+		return fmt.Errorf("inspect failed: %w", err)
 	}
 
-	fmt.Printf("Total findings: %d | Protected skipped: %d | Estimated savings: $%.2f/month\n",
+	dryRun := !*apply
+	results := engine.Remediate(ctx, report.Findings, dryRun)
+
+	if *jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(cliOutput{
+			Region:  resolvedRegion,
+			DryRun:  dryRun,
+			Report:  report,
+			Results: results,
+		})
+	}
+
+	fmt.Fprintf(stdout, "Region: %s | Mode: %s\n", resolvedRegion, modeLabel(dryRun))
+	fmt.Fprintf(stdout, "Total findings: %d | Protected skipped: %d | Estimated savings: $%.2f/month\n",
 		report.TotalFindings, report.ProtectedSkippedCount, report.EstimatedMonthlySavingsUSD)
 
 	for _, f := range report.Findings {
-		fmt.Printf("- [%s] %s -> %s ($%.2f/month)\n", f.ResourceType, f.ResourceID, f.Action, f.EstimatedMonthlySavingsUSD)
+		fmt.Fprintf(stdout, "- [%s] %s -> %s ($%.2f/month)\n",
+			f.ResourceType, f.ResourceID, f.Action, f.EstimatedMonthlySavingsUSD)
 	}
-	dryRun := !*apply
-	results := engine.Remediate(ctx, report.Findings, dryRun)
 	for _, r := range results {
-		fmt.Printf("=> [%s] %s -> %s (%s)\n", r.ResourceType, r.ResourceID, r.Status, r.Message)
+		fmt.Fprintf(stdout, "=> [%s] %s -> %s (%s)\n", r.ResourceType, r.ResourceID, r.Status, r.Message)
+	}
+
+	return nil
+}
+
+func modeLabel(dryRun bool) string {
+	if dryRun {
+		return "dry-run"
+	}
+	return "apply"
+}
+
+func main() {
+	if err := run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, defaultEngineFactory); err != nil {
+		fmt.Fprintf(os.Stderr, "opsguard: %v\n", err)
+		os.Exit(1)
 	}
 }

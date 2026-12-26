@@ -460,3 +460,46 @@ func TestInspectAggregatesPaginatedPages(t *testing.T) {
 		t.Fatalf("expected 18.31 estimated monthly savings, got %.2f", report.EstimatedMonthlySavingsUSD)
 	}
 }
+
+func TestEmptyConfigAndBlankResourceIDsAreHandledSafely(t *testing.T) {
+	mock := &mockEC2{
+		addresses: []ec2types.Address{
+			{AllocationId: aws.String("")},
+			{
+				AllocationId: aws.String("eipalloc-empty-env-tag"),
+				Tags:         []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("")}},
+			},
+		},
+		volumes: []ec2types.Volume{
+			{VolumeId: aws.String("   "), State: ec2types.VolumeStateAvailable, Size: aws.Int32(10)},
+		},
+		instances: []ec2types.Instance{
+			{
+				InstanceId: aws.String(""),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("")}},
+			},
+			{
+				InstanceId: aws.String("i-empty-env-tag"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("")}},
+			},
+		},
+	}
+
+	engine := &Engine{
+		Client: mock,
+		Config: Config{},
+	}
+
+	report, err := engine.Inspect(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if report.TotalFindings != 1 || report.Findings[0].ResourceID != "eipalloc-empty-env-tag" {
+		t.Fatalf("expected only eipalloc-empty-env-tag, got %+v", report.Findings)
+	}
+	if report.ProtectedSkippedCount != 0 {
+		t.Fatalf("empty ProtectedEnv/ExemptTagKey must not match blank tags, got skipped=%d", report.ProtectedSkippedCount)
+	}
+}

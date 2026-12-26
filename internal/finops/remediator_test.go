@@ -123,3 +123,22 @@ func TestRemediateUnsupportedResourceType(t *testing.T) {
 		t.Fatalf("expected no AWS calls for unsupported resource type")
 	}
 }
+
+func TestRemediateEmptyResourceIDFailsSafely(t *testing.T) {
+	mock := &mockEC2{}
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	results := engine.Remediate(context.Background(), []Finding{
+		{ResourceType: "ebs", ResourceID: "   ", Action: "delete_ebs"},
+	}, false)
+
+	if len(results) != 1 || results[0].Status != "failed" || results[0].Message != "empty resource_id" {
+		t.Fatalf("expected failed empty resource_id result, got %+v", results)
+	}
+	if len(mock.deletedVolumes) != 0 {
+		t.Fatalf("expected zero AWS mutation calls for blank resource id")
+	}
+}

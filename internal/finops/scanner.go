@@ -19,10 +19,14 @@ type Engine struct {
 
 func (engine *Engine) isProtected(tags map[string]string) bool {
 	for key, value := range tags {
-		if (equal(key, "env") || equal(key, "Environment")) && equal(value, engine.Config.ProtectedEnv) {
+		if engine.Config.ProtectedEnv != "" &&
+			(equal(key, "env") || equal(key, "Environment")) &&
+			equal(value, engine.Config.ProtectedEnv) {
 			return true
 		}
-		if equal(key, engine.Config.ExemptTagKey) && equal(value, "true") {
+		if engine.Config.ExemptTagKey != "" &&
+			equal(key, engine.Config.ExemptTagKey) &&
+			equal(value, "true") {
 			return true
 		}
 	}
@@ -30,6 +34,9 @@ func (engine *Engine) isProtected(tags map[string]string) bool {
 }
 
 func (engine *Engine) isTargetEnv(tags map[string]string) bool {
+	if engine.Config.TargetEnv == "" {
+		return false
+	}
 	for k, v := range tags {
 		if (equal(k, "env") || equal(k, "Environment")) && equal(v, engine.Config.TargetEnv) {
 			return true
@@ -49,7 +56,8 @@ func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int,
 	protectedSkipped := 0
 
 	for _, addr := range out.Addresses {
-		if aws.ToString(addr.AssociationId) != "" || aws.ToString(addr.NetworkInterfaceId) != "" {
+		allocID := strings.TrimSpace(aws.ToString(addr.AllocationId))
+		if allocID == "" || aws.ToString(addr.AssociationId) != "" || aws.ToString(addr.NetworkInterfaceId) != "" {
 			continue
 		}
 		addrTags := tagsToMap(addr.Tags)
@@ -59,7 +67,7 @@ func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int,
 		}
 		findings = append(findings, Finding{
 			ResourceType:               "eip",
-			ResourceID:                 aws.ToString(addr.AllocationId),
+			ResourceID:                 allocID,
 			Action:                     "release_eip",
 			Reason:                     "Unassociated Elastic IP",
 			EstimatedMonthlySavingsUSD: 3.65,
@@ -84,7 +92,8 @@ func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int
 		}
 
 		for _, vol := range out.Volumes {
-			if vol.State != ec2types.VolumeStateAvailable || len(vol.Attachments) > 0 {
+			volID := strings.TrimSpace(aws.ToString(vol.VolumeId))
+			if volID == "" || vol.State != ec2types.VolumeStateAvailable || len(vol.Attachments) > 0 {
 				continue
 			}
 			volTags := tagsToMap(vol.Tags)
@@ -95,7 +104,7 @@ func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int
 			sizeGiB := aws.ToInt32(vol.Size)
 			findings = append(findings, Finding{
 				ResourceType:               "ebs",
-				ResourceID:                 aws.ToString(vol.VolumeId),
+				ResourceID:                 volID,
 				Action:                     "delete_ebs",
 				Reason:                     "Unattached EBS volume",
 				EstimatedMonthlySavingsUSD: float64(sizeGiB) * 0.08,
@@ -127,7 +136,8 @@ func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, er
 
 		for _, res := range out.Reservations {
 			for _, inst := range res.Instances {
-				if inst.State == nil || inst.State.Name != ec2types.InstanceStateNameRunning {
+				instID := strings.TrimSpace(aws.ToString(inst.InstanceId))
+				if instID == "" || inst.State == nil || inst.State.Name != ec2types.InstanceStateNameRunning {
 					continue
 				}
 
@@ -140,7 +150,7 @@ func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, er
 				if engine.isTargetEnv(instTags) {
 					findings = append(findings, Finding{
 						ResourceType:               "ec2",
-						ResourceID:                 aws.ToString(inst.InstanceId),
+						ResourceID:                 instID,
 						Action:                     "stop_ec2",
 						Reason:                     "Stop ec2",
 						EstimatedMonthlySavingsUSD: 6.13,

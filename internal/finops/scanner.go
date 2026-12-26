@@ -71,67 +71,89 @@ func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int,
 }
 
 func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int, error) {
-	out, err := engine.Client.DescribeVolumes(ctx, &ec2.DescribeVolumesInput{})
-	if err != nil {
-		return nil, 0, err
-	}
 	var findings []Finding
 	protectedSkipped := 0
+	var nextToken *string
 
-	for _, vol := range out.Volumes {
-		if vol.State != ec2types.VolumeStateAvailable || len(vol.Attachments) > 0 {
-			continue
-		}
-		volTags := tagsToMap(vol.Tags)
-		if engine.isProtected(volTags) {
-			protectedSkipped++
-			continue
-		}
-		sizeGiB := aws.ToInt32(vol.Size)
-		findings = append(findings, Finding{
-			ResourceType:               "ebs",
-			ResourceID:                 aws.ToString(vol.VolumeId),
-			Action:                     "delete_ebs",
-			Reason:                     "Unattached EBS volume",
-			EstimatedMonthlySavingsUSD: float64(sizeGiB) * 0.08,
-			Tags:                       volTags,
+	for {
+		out, err := engine.Client.DescribeVolumes(ctx, &ec2.DescribeVolumesInput{
+			NextToken: nextToken,
 		})
+		if err != nil {
+			return nil, 0, err
+		}
+
+		for _, vol := range out.Volumes {
+			if vol.State != ec2types.VolumeStateAvailable || len(vol.Attachments) > 0 {
+				continue
+			}
+			volTags := tagsToMap(vol.Tags)
+			if engine.isProtected(volTags) {
+				protectedSkipped++
+				continue
+			}
+			sizeGiB := aws.ToInt32(vol.Size)
+			findings = append(findings, Finding{
+				ResourceType:               "ebs",
+				ResourceID:                 aws.ToString(vol.VolumeId),
+				Action:                     "delete_ebs",
+				Reason:                     "Unattached EBS volume",
+				EstimatedMonthlySavingsUSD: float64(sizeGiB) * 0.08,
+				Tags:                       volTags,
+			})
+		}
+
+		if aws.ToString(out.NextToken) == "" {
+			break
+		}
+		nextToken = out.NextToken
 	}
 
 	return findings, protectedSkipped, nil
 }
 
 func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, error) {
-	out, err := engine.Client.DescribeInstances(ctx, &ec2.DescribeInstancesInput{})
-	if err != nil {
-		return nil, 0, err
-	}
 	var findings []Finding
 	protectedSkipped := 0
+	var nextToken *string
 
-	for _, res := range out.Reservations {
-		for _, inst := range res.Instances {
-			if inst.State == nil || inst.State.Name != ec2types.InstanceStateNameRunning {
-				continue
-			}
+	for {
+		out, err := engine.Client.DescribeInstances(ctx, &ec2.DescribeInstancesInput{
+			NextToken: nextToken,
+		})
+		if err != nil {
+			return nil, 0, err
+		}
 
-			instTags := tagsToMap(inst.Tags)
-			if engine.isProtected(instTags) {
-				protectedSkipped++
-				continue
-			}
+		for _, res := range out.Reservations {
+			for _, inst := range res.Instances {
+				if inst.State == nil || inst.State.Name != ec2types.InstanceStateNameRunning {
+					continue
+				}
 
-			if engine.isTargetEnv(instTags) {
-				findings = append(findings, Finding{
-					ResourceType:               "ec2",
-					ResourceID:                 aws.ToString(inst.InstanceId),
-					Action:                     "stop_ec2",
-					Reason:                     "Stop ec2",
-					EstimatedMonthlySavingsUSD: 6.13,
-					Tags:                       instTags,
-				})
+				instTags := tagsToMap(inst.Tags)
+				if engine.isProtected(instTags) {
+					protectedSkipped++
+					continue
+				}
+
+				if engine.isTargetEnv(instTags) {
+					findings = append(findings, Finding{
+						ResourceType:               "ec2",
+						ResourceID:                 aws.ToString(inst.InstanceId),
+						Action:                     "stop_ec2",
+						Reason:                     "Stop ec2",
+						EstimatedMonthlySavingsUSD: 6.13,
+						Tags:                       instTags,
+					})
+				}
 			}
 		}
+
+		if aws.ToString(out.NextToken) == "" {
+			break
+		}
+		nextToken = out.NextToken
 	}
 
 	return findings, protectedSkipped, nil

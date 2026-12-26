@@ -24,6 +24,22 @@ type Response struct {
 	Results []finops.ActionResult `json:"results,omitempty"`
 }
 
+var newEngine = func(ctx context.Context) (*finops.Engine, error) {
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load aws config: %w", err)
+	}
+
+	return &finops.Engine{
+		Client: ec2.NewFromConfig(awsCfg),
+		Config: finops.Config{
+			TargetEnv:    "dev",
+			ProtectedEnv: "prod",
+			ExemptTagKey: "opsguard:exempt",
+		},
+	}, nil
+}
+
 func handleRequest(ctx context.Context, req Request) (Response, error) {
 	dryRun := true
 	if req.DryRun != nil {
@@ -33,19 +49,13 @@ func handleRequest(ctx context.Context, req Request) (Response, error) {
 	if mode == "" {
 		mode = "inspect"
 	}
-
-	awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
-	if err != nil {
-		return Response{}, fmt.Errorf("load aws config: %w", err)
+	if mode != "inspect" && mode != "remediate" {
+		return Response{}, fmt.Errorf("unsupported mode: %s", mode)
 	}
 
-	engine := &finops.Engine{
-		Client: ec2.NewFromConfig(awsCfg),
-		Config: finops.Config{
-			TargetEnv:    "dev",
-			ProtectedEnv: "prod",
-			ExemptTagKey: "opsguard:exempt",
-		},
+	engine, err := newEngine(ctx)
+	if err != nil {
+		return Response{}, err
 	}
 
 	switch mode {

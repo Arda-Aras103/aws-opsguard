@@ -2,6 +2,7 @@ package finops
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -14,6 +15,11 @@ type mockEC2 struct {
 	volumes   []ec2types.Volume
 	instances []ec2types.Instance
 
+	volumePages   map[string]*ec2.DescribeVolumesOutput
+	instancePages map[string]*ec2.DescribeInstancesOutput
+	volumeCalls   int
+	instanceCalls int
+
 	releasedEIPs     []string
 	deletedVolumes   []string
 	stoppedInstances []string
@@ -24,10 +30,28 @@ func (m *mockEC2) DescribeAddresses(ctx context.Context, params *ec2.DescribeAdd
 	return &ec2.DescribeAddressesOutput{Addresses: m.addresses}, nil
 }
 func (m *mockEC2) DescribeVolumes(ctx context.Context, params *ec2.DescribeVolumesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeVolumesOutput, error) {
+	m.volumeCalls++
+	if m.volumePages != nil {
+		token := aws.ToString(params.NextToken)
+		page, ok := m.volumePages[token]
+		if !ok {
+			return nil, fmt.Errorf("unexpected volumes NextToken: %q", token)
+		}
+		return page, nil
+	}
 	return &ec2.DescribeVolumesOutput{Volumes: m.volumes}, nil
 }
 
 func (m *mockEC2) DescribeInstances(ctx context.Context, params *ec2.DescribeInstancesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error) {
+	m.instanceCalls++
+	if m.instancePages != nil {
+		token := aws.ToString(params.NextToken)
+		page, ok := m.instancePages[token]
+		if !ok {
+			return nil, fmt.Errorf("unexpected instances NextToken: %q", token)
+		}
+		return page, nil
+	}
 	return &ec2.DescribeInstancesOutput{Reservations: []ec2types.Reservation{{Instances: m.instances}}}, nil
 }
 
@@ -212,5 +236,227 @@ func TestInspect(t *testing.T) {
 	}
 	if report.EstimatedMonthlySavingsUSD != 11.38 {
 		t.Fatalf("11.38 bekleniyordu, gelen: %.2f", report.EstimatedMonthlySavingsUSD)
+	}
+}
+
+func TestScanUnattachedVolumesPagination(t *testing.T) {
+	mock := &mockEC2{
+		volumePages: map[string]*ec2.DescribeVolumesOutput{
+			"": {
+				Volumes: []ec2types.Volume{
+					{
+						VolumeId: aws.String("vol-page1-dev"),
+						State:    ec2types.VolumeStateAvailable,
+						Size:     aws.Int32(10),
+					},
+					{
+						VolumeId: aws.String("vol-page1-prod"),
+						State:    ec2types.VolumeStateAvailable,
+						Size:     aws.Int32(50),
+						Tags: []ec2types.Tag{
+							{Key: aws.String("env"), Value: aws.String("prod")},
+						},
+					},
+				},
+				NextToken: aws.String("vol-token-2"),
+			},
+			"vol-token-2": {
+				Volumes: []ec2types.Volume{
+					{
+						VolumeId: aws.String("vol-page2-dev"),
+						State:    ec2types.VolumeStateAvailable,
+						Size:     aws.Int32(25),
+					},
+					{
+						VolumeId: aws.String("vol-page2-inuse"),
+						State:    ec2types.VolumeStateInUse,
+						Size:     aws.Int32(100),
+					},
+					{
+						VolumeId: aws.String("vol-page2-exempt"),
+						State:    ec2types.VolumeStateAvailable,
+						Size:     aws.Int32(40),
+						Tags: []ec2types.Tag{
+							{Key: aws.String("opsguard:exempt"), Value: aws.String("true")},
+						},
+					},
+				},
+				NextToken: nil,
+			},
+		},
+	}
+
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	findings, skipped, err := engine.ScanUnattachedVolumes(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if mock.volumeCalls != 2 {
+		t.Fatalf("expected 2 DescribeVolumes calls, got %d", mock.volumeCalls)
+	}
+	if len(findings) != 2 {
+		t.Fatalf("expected 2 findings across pages, got %d: %+v", len(findings), findings)
+	}
+	if findings[0].ResourceID != "vol-page1-dev" || findings[1].ResourceID != "vol-page2-dev" {
+		t.Fatalf("unexpected finding IDs: %+v", findings)
+	}
+	if skipped != 2 {
+		t.Fatalf("expected 2 protected volumes skipped across pages, got %d", skipped)
+	}
+}
+
+func TestScanIdleInstancesPagination(t *testing.T) {
+	mock := &mockEC2{
+		instancePages: map[string]*ec2.DescribeInstancesOutput{
+			"": {
+				Reservations: []ec2types.Reservation{
+					{
+						Instances: []ec2types.Instance{
+							{
+								InstanceId: aws.String("i-page1-dev"),
+								State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+								Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("dev")}},
+							},
+							{
+								InstanceId: aws.String("i-page1-prod"),
+								State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+								Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("prod")}},
+							},
+						},
+					},
+				},
+				NextToken: aws.String("inst-token-2"),
+			},
+			"inst-token-2": {
+				Reservations: []ec2types.Reservation{
+					{
+						Instances: []ec2types.Instance{
+							{
+								InstanceId: aws.String("i-page2-dev"),
+								State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+								Tags:       []ec2types.Tag{{Key: aws.String("Environment"), Value: aws.String("dev")}},
+							},
+							{
+								InstanceId: aws.String("i-page2-stopped"),
+								State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameStopped},
+								Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("dev")}},
+							},
+							{
+								InstanceId: aws.String("i-page2-exempt"),
+								State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+								Tags: []ec2types.Tag{
+									{Key: aws.String("env"), Value: aws.String("dev")},
+									{Key: aws.String("opsguard:exempt"), Value: aws.String("true")},
+								},
+							},
+						},
+					},
+				},
+				NextToken: aws.String(""),
+			},
+		},
+	}
+
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	findings, skipped, err := engine.ScanIdleInstances(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if mock.instanceCalls != 2 {
+		t.Fatalf("expected 2 DescribeInstances calls, got %d", mock.instanceCalls)
+	}
+	if len(findings) != 2 {
+		t.Fatalf("expected 2 findings across pages, got %d: %+v", len(findings), findings)
+	}
+	if findings[0].ResourceID != "i-page1-dev" || findings[1].ResourceID != "i-page2-dev" {
+		t.Fatalf("unexpected finding IDs: %+v", findings)
+	}
+	if skipped != 2 {
+		t.Fatalf("expected 2 protected instances skipped across pages, got %d", skipped)
+	}
+}
+
+func TestInspectAggregatesPaginatedPages(t *testing.T) {
+	mock := &mockEC2{
+		addresses: []ec2types.Address{
+			{AllocationId: aws.String("eipalloc-dev")},
+		},
+		volumePages: map[string]*ec2.DescribeVolumesOutput{
+			"": {
+				Volumes: []ec2types.Volume{
+					{VolumeId: aws.String("vol-p1"), State: ec2types.VolumeStateAvailable, Size: aws.Int32(10)},
+				},
+				NextToken: aws.String("v2"),
+			},
+			"v2": {
+				Volumes: []ec2types.Volume{
+					{VolumeId: aws.String("vol-p2"), State: ec2types.VolumeStateAvailable, Size: aws.Int32(20)},
+					{
+						VolumeId: aws.String("vol-p2-prod"),
+						State:    ec2types.VolumeStateAvailable,
+						Size:     aws.Int32(50),
+						Tags:     []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("prod")}},
+					},
+				},
+			},
+		},
+		instancePages: map[string]*ec2.DescribeInstancesOutput{
+			"": {
+				Reservations: []ec2types.Reservation{{
+					Instances: []ec2types.Instance{
+						{
+							InstanceId: aws.String("i-p1"),
+							State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+							Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("dev")}},
+						},
+					},
+				}},
+				NextToken: aws.String("i2"),
+			},
+			"i2": {
+				Reservations: []ec2types.Reservation{{
+					Instances: []ec2types.Instance{
+						{
+							InstanceId: aws.String("i-p2"),
+							State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+							Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("dev")}},
+						},
+						{
+							InstanceId: aws.String("i-p2-prod"),
+							State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+							Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("prod")}},
+						},
+					},
+				}},
+			},
+		},
+	}
+
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	report, err := engine.Inspect(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if report.TotalFindings != 5 {
+		t.Fatalf("expected 5 total findings, got %d", report.TotalFindings)
+	}
+	if report.ProtectedSkippedCount != 2 {
+		t.Fatalf("expected 2 protected skipped, got %d", report.ProtectedSkippedCount)
+	}
+	// 3.65 (eip) + 0.80 (vol-p1) + 1.60 (vol-p2) + 6.13 (i-p1) + 6.13 (i-p2) = 18.31
+	if report.EstimatedMonthlySavingsUSD != 18.31 {
+		t.Fatalf("expected 18.31 estimated monthly savings, got %.2f", report.EstimatedMonthlySavingsUSD)
 	}
 }

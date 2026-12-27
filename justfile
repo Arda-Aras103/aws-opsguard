@@ -20,6 +20,15 @@ check:
 tf-validate:
     @for dir in modules/*; do [ -d "$$dir" ] && (cd "$$dir" && terraform fmt -check -recursive && terraform validate) || true; done
 
+# Audit Terraform modules with tflint and trivy
+tf-audit:
+    tflint --recursive --config="$(pwd)/.tflint.hcl"
+    trivy config .
+
+# Scan Go dependencies and repo for vulnerabilities and secrets
+sec-scan:
+    trivy fs --scanners vuln,secret .
+
 # Clean build artifacts
 clean:
     go clean ./...

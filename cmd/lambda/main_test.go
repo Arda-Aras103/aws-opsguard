@@ -164,7 +164,34 @@ func TestHandleRequestRemediateDefaultDryRun(t *testing.T) {
 }
 
 func TestHandleRequestRemediateActiveProtectsProd(t *testing.T) {
-	mock := &mockLambdaEC2{}
+	mock := &mockLambdaEC2{
+		addresses: []ec2types.Address{
+			{
+				AllocationId: aws.String("eipalloc-dev"),
+				Tags:         []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("dev")}},
+			},
+		},
+		volumes: []ec2types.Volume{
+			{
+				VolumeId: aws.String("vol-prod"),
+				State:    ec2types.VolumeStateAvailable,
+				Size:     aws.Int32(50),
+				Tags:     []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("prod")}},
+			},
+		},
+		instances: []ec2types.Instance{
+			{
+				InstanceId: aws.String("i-prod"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("prod")}},
+			},
+			{
+				InstanceId: aws.String("i-dev"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("dev")}},
+			},
+		},
+	}
 	withMockEngine(t, mock)
 
 	dryRun := false
@@ -226,6 +253,49 @@ func TestHandleRequestRemediateActiveProtectsProd(t *testing.T) {
 	}
 	if len(mock.stoppedInstances) != 1 || mock.stoppedInstances[0] != "i-dev" {
 		t.Fatalf("expected only i-dev stopped (i-prod must remain protected), got %v", mock.stoppedInstances)
+	}
+}
+
+func TestHandleRequestRemediateRejectsForgedProdTags(t *testing.T) {
+	mock := &mockLambdaEC2{
+		volumes: []ec2types.Volume{
+			{
+				VolumeId: aws.String("vol-prod-real"),
+				State:    ec2types.VolumeStateAvailable,
+				Size:     aws.Int32(100),
+				Tags:     []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("prod")}},
+			},
+		},
+		instances: []ec2types.Instance{
+			{
+				InstanceId: aws.String("i-prod-real"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("prod")}},
+			},
+		},
+	}
+	withMockEngine(t, mock)
+
+	dryRun := false
+	resp, err := handleRequest(context.Background(), Request{
+		Mode:   "remediate",
+		DryRun: &dryRun,
+		Findings: []finops.Finding{
+			// Caller strips tags in request payload attempting to bypass prod guardrail
+			{ResourceType: "ebs", ResourceID: "vol-prod-real", Action: "delete_ebs", Tags: map[string]string{}},
+			{ResourceType: "ec2", ResourceID: "i-prod-real", Action: "stop_ec2", Tags: map[string]string{"env": "dev"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, r := range resp.Results {
+		if r.Status != "skipped_protected" {
+			t.Fatalf("expected skipped_protected for forged prod resource %s, got %q", r.ResourceID, r.Status)
+		}
+	}
+	if len(mock.deletedVolumes) != 0 || len(mock.stoppedInstances) != 0 {
+		t.Fatalf("expected zero mutations on prod resources despite forged tags")
 	}
 }
 

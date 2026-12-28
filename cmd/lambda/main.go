@@ -60,16 +60,37 @@ func handleRequest(ctx context.Context, req Request) (Response, error) {
 
 	switch mode {
 	case "remediate":
-		findings := req.Findings
-		var report finops.Report
-		if len(findings) == 0 {
-			report, err = engine.Inspect(ctx)
-			if err != nil {
-				return Response{}, fmt.Errorf("inspect: %w", err)
-			}
-			findings = report.Findings
+		// Always inspect live AWS state so caller-supplied tags/IDs can never bypass protection guardrails.
+		report, err := engine.Inspect(ctx)
+		if err != nil {
+			return Response{}, fmt.Errorf("inspect: %w", err)
 		}
-		results := engine.Remediate(ctx, findings, dryRun)
+
+		var results []finops.ActionResult
+		if len(req.Findings) == 0 {
+			results = engine.Remediate(ctx, report.Findings, dryRun)
+		} else {
+			liveByKey := make(map[string]finops.Finding, len(report.Findings))
+			for _, f := range report.Findings {
+				liveByKey[f.ResourceType+":"+f.ResourceID] = f
+			}
+
+			for _, requested := range req.Findings {
+				key := requested.ResourceType + ":" + requested.ResourceID
+				live, ok := liveByKey[key]
+				if !ok {
+					results = append(results, finops.ActionResult{
+						ResourceType: requested.ResourceType,
+						ResourceID:   requested.ResourceID,
+						Action:       requested.Action,
+						Status:       "skipped_protected",
+						Message:      "resource not eligible in live AWS inspection (protected or not targetable)",
+					})
+					continue
+				}
+				results = append(results, engine.Remediate(ctx, []finops.Finding{live}, dryRun)...)
+			}
+		}
 		return Response{
 			Mode:    mode,
 			DryRun:  dryRun,

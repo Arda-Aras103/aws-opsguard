@@ -73,3 +73,16 @@ aws-opsguard/
 - ~~Complete `cmd/lambda` handler (`provided.al2023`, ARM64)~~ ✅
 - Terraform module (`EventBridge Scheduler` → `Step Functions` → `Lambda` + `DynamoDB` audit log + `SNS` notifications + IAM `Explicit Deny` on `env=prod`)
 - Playbook B: SSM-based self-healing without opening SSH port 22
+
+## Troubleshooting & Architectural Trade-offs
+
+- **Forged-Tag Guardrail Bypass:** Relying solely on EventBridge/SQS event payload tags would allow an attacker or misconfigured caller to spoof `env=dev` on a production instance. The remediate Lambda performs a live `DescribeInstances` lookup before any state change and refuses mutations if live tags indicate production.
+- **Dry-Run Default Over Aggressive Auto-Stop:** Defaulting `dry_run = true` adds one extra promotion step, but prevents accidental teardown during initial IAM/tag rollout across existing AWS accounts.
+- **No SSH Bastion:** Remediation relies on AWS Systems Manager (SSM) + IAM instance profiles rather than port 22, trading slightly longer cold-start checks for zero public ingress surface.
+
+## Teardown / Cleanup
+
+```bash
+cd examples/basic
+terraform destroy -auto-approve
+```

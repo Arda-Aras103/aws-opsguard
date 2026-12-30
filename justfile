@@ -25,9 +25,10 @@ tf-audit:
     tflint --recursive --config="$(pwd)/.tflint.hcl"
     trivy config .
 
-# Scan Go dependencies and repo for vulnerabilities and secrets
+# Scan Go dependencies, repo secrets, and GitHub Actions workflows
 sec-scan:
     trivy fs --scanners vuln,secret .
+    zizmor .github/workflows
 
 # Clean build artifacts
 clean:

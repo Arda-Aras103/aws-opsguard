@@ -93,11 +93,11 @@ func InspectFocusCSV(r io.Reader, cfg Config) (Report, error) {
 			regionFlag = " --region " + region
 		}
 		f := Finding{
-			ResourceType:               "FOCUS/" + service,
-			ResourceID:                 resourceID,
-			Action:                     "review-focus-waste",
-			Reason:                     reason,
-			Evidence:                   fmt.Sprintf("FOCUS service=%s resource=%s region=%s effective_cost=$%.2f consumed=%.2f %s", service, resourceID, region, cost, consumed, unit),
+			ResourceType: "FOCUS/" + service,
+			ResourceID:   resourceID,
+			Action:       "review-focus-waste",
+			Reason:       reason,
+			Evidence:     fmt.Sprintf("FOCUS service=%s resource=%s region=%s effective_cost=$%.2f consumed=%.2f %s", service, resourceID, region, cost, consumed, unit),
 			NextSteps: []string{
 				fmt.Sprintf("aws resourcegroupstaggingapi get-resources --resource-arn-list %s%s", resourceID, regionFlag),
 				fmt.Sprintf("aws ce get-cost-and-usage --time-period Start=2027-01-01,End=2027-01-31 --granularity MONTHLY --metrics BlendedCost%s", regionFlag),

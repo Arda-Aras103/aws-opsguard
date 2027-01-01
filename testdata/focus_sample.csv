@@ -1,0 +1,7 @@
+BillingAccountId,ProviderName,ServiceName,ResourceId,ResourceName,RegionId,ChargeCategory,EffectiveCost,ConsumedQuantity,ConsumedUnit,Tags
+111122223333,AWS,AmazonEC2,i-0devidle1111,dev-ml-sandbox,eu-central-1,Usage,84.50,0,Hours,"{""Environment"":""dev"",""Owner"":""platform""}"
+111122223333,AWS,AmazonEBS,vol-0unattached2222,orphan-data-vol,eu-central-1,Usage,24.00,0,GB-Month,"{""Environment"":""dev""}"
+111122223333,AWS,AmazonRDS,db-prod-primary,prod-postgres,eu-central-1,Usage,310.00,730,Hours,"{""Environment"":""prod"",""Team"":""core""}"
+111122223333,AWS,AmazonEC2,i-0exempt3333,dev-benchmark-keep,eu-central-1,Usage,95.00,120,Hours,"{""Environment"":""dev"",""opsguard:exempt"":""true""}"
+111122223333,AWS,AmazonEKS,eks-dev-gpu-node,dev-gpu-worker,eu-central-1,Usage,142.80,18,Hours,"{""Environment"":""dev"",""Team"":""ml""}"
+111122223333,AWS,AmazonS3,bucket-logs-archive,logs-archive,eu-central-1,Usage,3.20,140,GB-Month,"{""Environment"":""dev""}"

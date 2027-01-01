@@ -54,6 +54,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, factory e
 	targetEnv := fs.String("target-env", "dev", "Environment tag value targeted for idle EC2 stop")
 	protectedEnv := fs.String("protected-env", "prod", "Environment tag value always skipped")
 	exemptTag := fs.String("exempt-tag", "opsguard:exempt", "Tag key that exempts resources when set to true")
+	focusCSV := fs.String("focus-csv", "", "Analyze an offline FinOps FOCUS v1.0 billing CSV instead of live AWS API")
 	jsonOut := fs.Bool("json", false, "Emit report and remediation results as JSON")
 
 	if err := fs.Parse(args); err != nil {
@@ -66,18 +67,38 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, factory e
 		ExemptTagKey: *exemptTag,
 	}
 
-	engine, resolvedRegion, err := factory(ctx, *region, cfg)
-	if err != nil {
-		return err
-	}
+	var (
+		report         finops.Report
+		results        []finops.ActionResult
+		resolvedRegion string
+		dryRun         = !*apply
+	)
 
-	report, err := engine.Inspect(ctx)
-	if err != nil {
-		return fmt.Errorf("inspect failed: %w", err)
-	}
+	if *focusCSV != "" {
+		f, err := os.Open(*focusCSV)
+		if err != nil {
+			return fmt.Errorf("open focus csv: %w", err)
+		}
+		defer f.Close()
+		report, err = finops.InspectFocusCSV(f, cfg)
+		if err != nil {
+			return fmt.Errorf("inspect focus csv failed: %w", err)
+		}
+		resolvedRegion = "focus-csv"
+		dryRun = true
+	} else {
+		engine, reg, err := factory(ctx, *region, cfg)
+		if err != nil {
+			return err
+		}
+		resolvedRegion = reg
 
-	dryRun := !*apply
-	results := engine.Remediate(ctx, report.Findings, dryRun)
+		report, err = engine.Inspect(ctx)
+		if err != nil {
+			return fmt.Errorf("inspect failed: %w", err)
+		}
+		results = engine.Remediate(ctx, report.Findings, dryRun)
+	}
 
 	if *jsonOut {
 		enc := json.NewEncoder(stdout)

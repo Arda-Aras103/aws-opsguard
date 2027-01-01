@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -75,13 +76,20 @@ func handleRequest(ctx context.Context, req Request) (Response, error) {
 				liveByKey[f.ResourceType+":"+f.ResourceID] = f
 			}
 
+			seen := make(map[string]struct{}, len(req.Findings))
 			for _, requested := range req.Findings {
-				key := requested.ResourceType + ":" + requested.ResourceID
+				id := strings.TrimSpace(requested.ResourceID)
+				key := requested.ResourceType + ":" + id
+				if _, dup := seen[key]; dup {
+					continue
+				}
+				seen[key] = struct{}{}
+
 				live, ok := liveByKey[key]
 				if !ok {
 					results = append(results, finops.ActionResult{
 						ResourceType: requested.ResourceType,
-						ResourceID:   requested.ResourceID,
+						ResourceID:   id,
 						Action:       requested.Action,
 						Status:       "skipped_protected",
 						Message:      "resource not eligible in live AWS inspection (protected or not targetable)",

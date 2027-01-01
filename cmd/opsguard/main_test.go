@@ -94,9 +94,9 @@ func TestRunDefaultDryRunTextOutput(t *testing.T) {
 		"Region: eu-central-1 | Mode: dry-run",
 		"Total findings: 3 | Protected skipped: 1",
 		"evidence: eip eipalloc-dev",
-		"next: aws ec2 describe-addresses --allocation-ids eipalloc-dev",
-		"next: aws ec2 describe-volumes --volume-ids vol-dev",
-		"next: aws ec2 describe-instances --instance-ids i-dev",
+		"next: aws ec2 describe-addresses --allocation-ids 'eipalloc-dev'",
+		"next: aws ec2 describe-volumes --volume-ids 'vol-dev'",
+		"next: aws ec2 describe-instances --instance-ids 'i-dev'",
 		"skipped_dry_run",
 	} {
 		if !strings.Contains(out, want) {
@@ -198,4 +198,36 @@ func TestRunPropagatesErrors(t *testing.T) {
 			t.Fatalf("expected inspect error, got %v", err)
 		}
 	})
+}
+
+func TestRunFocusCSVMode(t *testing.T) {
+	factoryCalled := false
+	factory := func(ctx context.Context, region string, cfg finops.Config) (*finops.Engine, string, error) {
+		factoryCalled = true
+		return nil, "", errors.New("factory must not be called in --focus-csv mode")
+	}
+
+	var stdout, stderr bytes.Buffer
+	args := []string{
+		"--focus-csv=../../testdata/focus_sample.csv",
+		"--apply", // must stay dry-run in offline FOCUS CSV mode
+		"--json",
+	}
+	if err := run(context.Background(), args, &stdout, &stderr, factory); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if factoryCalled {
+		t.Fatal("expected AWS engine factory not to be called for --focus-csv")
+	}
+
+	var parsed cliOutput
+	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid json output: %v\n%s", err, stdout.String())
+	}
+	if parsed.Region != "focus-csv" || !parsed.DryRun {
+		t.Fatalf("expected region=focus-csv and dry_run=true, got %+v", parsed)
+	}
+	if parsed.Report.TotalFindings != 3 || parsed.Report.ProtectedSkippedCount != 2 {
+		t.Fatalf("unexpected focus report: %+v", parsed.Report)
+	}
 }

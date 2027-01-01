@@ -2,6 +2,7 @@ package finops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -13,20 +14,31 @@ import (
 
 var equal = strings.EqualFold
 
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 type Engine struct {
 	Client EC2API
 	Config Config
 }
 
-func (engine *Engine) isProtected(tags map[string]string) bool {
+func (engine *Engine) validateClient() error {
+	if engine == nil || engine.Client == nil {
+		return errors.New("finops engine or EC2 client is nil")
+	}
+	return nil
+}
+
+func (c Config) isProtected(tags map[string]string) bool {
 	for key, value := range tags {
-		if engine.Config.ProtectedEnv != "" &&
+		if c.ProtectedEnv != "" &&
 			(equal(key, "env") || equal(key, "Environment")) &&
-			equal(value, engine.Config.ProtectedEnv) {
+			equal(value, c.ProtectedEnv) {
 			return true
 		}
-		if engine.Config.ExemptTagKey != "" &&
-			equal(key, engine.Config.ExemptTagKey) &&
+		if c.ExemptTagKey != "" &&
+			equal(key, c.ExemptTagKey) &&
 			equal(value, "true") {
 			return true
 		}
@@ -34,19 +46,30 @@ func (engine *Engine) isProtected(tags map[string]string) bool {
 	return false
 }
 
-func (engine *Engine) isTargetEnv(tags map[string]string) bool {
-	if engine.Config.TargetEnv == "" {
+func (c Config) isTargetEnv(tags map[string]string) bool {
+	if c.TargetEnv == "" {
 		return false
 	}
 	for k, v := range tags {
-		if (equal(k, "env") || equal(k, "Environment")) && equal(v, engine.Config.TargetEnv) {
+		if (equal(k, "env") || equal(k, "Environment")) && equal(v, c.TargetEnv) {
 			return true
 		}
 	}
 	return false
 }
 
+func (engine *Engine) isProtected(tags map[string]string) bool {
+	return engine.Config.isProtected(tags)
+}
+
+func (engine *Engine) isTargetEnv(tags map[string]string) bool {
+	return engine.Config.isTargetEnv(tags)
+}
+
 func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int, error) {
+	if err := engine.validateClient(); err != nil {
+		return nil, 0, err
+	}
 
 	out, err := engine.Client.DescribeAddresses(ctx, &ec2.DescribeAddressesInput{})
 	if err != nil {
@@ -73,8 +96,8 @@ func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int,
 			Reason:       "Unassociated Elastic IP",
 			Evidence:     fmt.Sprintf("eip %s has no association_id or network_interface_id", allocID),
 			NextSteps: []string{
-				fmt.Sprintf("aws ec2 describe-addresses --allocation-ids %s", allocID),
-				fmt.Sprintf("aws ec2 release-address --allocation-id %s --dry-run", allocID),
+				fmt.Sprintf("aws ec2 describe-addresses --allocation-ids %s", shellQuote(allocID)),
+				fmt.Sprintf("aws ec2 release-address --allocation-id %s --dry-run", shellQuote(allocID)),
 			},
 			EstimatedMonthlySavingsUSD: 3.65,
 			Tags:                       addrTags,
@@ -85,6 +108,10 @@ func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int,
 }
 
 func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int, error) {
+	if err := engine.validateClient(); err != nil {
+		return nil, 0, err
+	}
+
 	var findings []Finding
 	protectedSkipped := 0
 	var nextToken *string
@@ -115,8 +142,8 @@ func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int
 				Reason:       "Unattached EBS volume",
 				Evidence:     fmt.Sprintf("ebs %s state=available size=%dGiB attachments=0", volID, sizeGiB),
 				NextSteps: []string{
-					fmt.Sprintf("aws ec2 describe-volumes --volume-ids %s", volID),
-					fmt.Sprintf("aws ec2 describe-snapshots --filters Name=volume-id,Values=%s", volID),
+					fmt.Sprintf("aws ec2 describe-volumes --volume-ids %s", shellQuote(volID)),
+					fmt.Sprintf("aws ec2 describe-snapshots --filters Name=volume-id,Values=%s", shellQuote(volID)),
 				},
 				EstimatedMonthlySavingsUSD: float64(sizeGiB) * 0.08,
 				Tags:                       volTags,
@@ -133,6 +160,10 @@ func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int
 }
 
 func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, error) {
+	if err := engine.validateClient(); err != nil {
+		return nil, 0, err
+	}
+
 	var findings []Finding
 	protectedSkipped := 0
 	var nextToken *string
@@ -166,8 +197,8 @@ func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, er
 						Reason:       "Stop ec2",
 						Evidence:     fmt.Sprintf("ec2 %s state=running env=%s", instID, engine.Config.TargetEnv),
 						NextSteps: []string{
-							fmt.Sprintf("aws ec2 describe-instances --instance-ids %s", instID),
-							fmt.Sprintf("aws ec2 stop-instances --instance-ids %s --dry-run", instID),
+							fmt.Sprintf("aws ec2 describe-instances --instance-ids %s", shellQuote(instID)),
+							fmt.Sprintf("aws ec2 stop-instances --instance-ids %s --dry-run", shellQuote(instID)),
 						},
 						EstimatedMonthlySavingsUSD: 6.13,
 						Tags:                       instTags,
@@ -184,7 +215,12 @@ func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, er
 
 	return findings, protectedSkipped, nil
 }
+
 func (engine *Engine) Inspect(ctx context.Context) (Report, error) {
+	if err := engine.validateClient(); err != nil {
+		return Report{}, err
+	}
+
 	eipFindings, eipSkipped, err := engine.ScanUnassociatedEIPs(ctx)
 	if err != nil {
 		return Report{}, err

@@ -321,3 +321,32 @@ func TestHandleRequestUnknownMode(t *testing.T) {
 		t.Fatalf("expected engine not to be initialized for unsupported mode")
 	}
 }
+
+func TestHandleRequestRemediateDeduplicatesFindings(t *testing.T) {
+	mock := &mockLambdaEC2{
+		addresses: []ec2types.Address{
+			{AllocationId: aws.String("eipalloc-dup")},
+		},
+	}
+	withMockEngine(t, mock)
+
+	dryRun := false
+	resp, err := handleRequest(context.Background(), Request{
+		Mode:   "remediate",
+		DryRun: &dryRun,
+		Findings: []finops.Finding{
+			{ResourceType: "eip", ResourceID: "eipalloc-dup", Action: "release_eip"},
+			{ResourceType: "eip", ResourceID: "eipalloc-dup", Action: "release_eip"},
+			{ResourceType: "eip", ResourceID: "  eipalloc-dup  ", Action: "release_eip"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(resp.Results) != 1 {
+		t.Fatalf("expected 1 deduplicated result, got %d: %+v", len(resp.Results), resp.Results)
+	}
+	if len(mock.releasedEIPs) != 1 || mock.releasedEIPs[0] != "eipalloc-dup" {
+		t.Fatalf("expected ReleaseAddress called once for eipalloc-dup, got %v", mock.releasedEIPs)
+	}
+}

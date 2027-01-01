@@ -503,3 +503,64 @@ func TestEmptyConfigAndBlankResourceIDsAreHandledSafely(t *testing.T) {
 		t.Fatalf("empty ProtectedEnv/ExemptTagKey must not match blank tags, got skipped=%d", report.ProtectedSkippedCount)
 	}
 }
+
+func TestScannerNilEngineAndNilClientGuard(t *testing.T) {
+	var nilEngine *Engine
+	if _, err := nilEngine.Inspect(context.Background()); err == nil {
+		t.Fatal("expected error for nil engine Inspect")
+	}
+	if _, _, err := nilEngine.ScanUnassociatedEIPs(context.Background()); err == nil {
+		t.Fatal("expected error for nil engine ScanUnassociatedEIPs")
+	}
+
+	nilClientEngine := &Engine{Client: nil}
+	if _, err := nilClientEngine.Inspect(context.Background()); err == nil {
+		t.Fatal("expected error for nil client Inspect")
+	}
+	if _, _, err := nilClientEngine.ScanUnattachedVolumes(context.Background()); err == nil {
+		t.Fatal("expected error for nil client ScanUnattachedVolumes")
+	}
+	if _, _, err := nilClientEngine.ScanIdleInstances(context.Background()); err == nil {
+		t.Fatal("expected error for nil client ScanIdleInstances")
+	}
+}
+
+func TestScannerNextStepsShellQuoted(t *testing.T) {
+	mock := &mockEC2{
+		addresses: []ec2types.Address{
+			{AllocationId: aws.String("eipalloc-1; echo pwn")},
+		},
+		volumes: []ec2types.Volume{
+			{VolumeId: aws.String("vol-1'bad"), State: ec2types.VolumeStateAvailable, Size: aws.Int32(10)},
+		},
+		instances: []ec2types.Instance{
+			{
+				InstanceId: aws.String("i-1 $(id)"),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+				Tags:       []ec2types.Tag{{Key: aws.String("env"), Value: aws.String("dev")}},
+			},
+		},
+	}
+
+	engine := &Engine{
+		Client: mock,
+		Config: Config{TargetEnv: "dev", ProtectedEnv: "prod", ExemptTagKey: "opsguard:exempt"},
+	}
+
+	rep, err := engine.Inspect(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rep.Findings) != 3 {
+		t.Fatalf("expected 3 findings, got %d", len(rep.Findings))
+	}
+	if rep.Findings[0].NextSteps[0] != "aws ec2 describe-addresses --allocation-ids 'eipalloc-1; echo pwn'" {
+		t.Errorf("unexpected EIP NextSteps[0]: %q", rep.Findings[0].NextSteps[0])
+	}
+	if rep.Findings[1].NextSteps[0] != "aws ec2 describe-volumes --volume-ids 'vol-1'\\''bad'" {
+		t.Errorf("unexpected EBS NextSteps[0]: %q", rep.Findings[1].NextSteps[0])
+	}
+	if rep.Findings[2].NextSteps[0] != "aws ec2 describe-instances --instance-ids 'i-1 $(id)'" {
+		t.Errorf("unexpected EC2 NextSteps[0]: %q", rep.Findings[2].NextSteps[0])
+	}
+}

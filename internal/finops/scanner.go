@@ -2,6 +2,7 @@ package finops
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strings"
 
@@ -66,10 +67,15 @@ func (engine *Engine) ScanUnassociatedEIPs(ctx context.Context) ([]Finding, int,
 			continue
 		}
 		findings = append(findings, Finding{
-			ResourceType:               "eip",
-			ResourceID:                 allocID,
-			Action:                     "release_eip",
-			Reason:                     "Unassociated Elastic IP",
+			ResourceType: "eip",
+			ResourceID:   allocID,
+			Action:       "release_eip",
+			Reason:       "Unassociated Elastic IP",
+			Evidence:     fmt.Sprintf("eip %s has no association_id or network_interface_id", allocID),
+			NextSteps: []string{
+				fmt.Sprintf("aws ec2 describe-addresses --allocation-ids %s", allocID),
+				fmt.Sprintf("aws ec2 release-address --allocation-id %s --dry-run", allocID),
+			},
 			EstimatedMonthlySavingsUSD: 3.65,
 			Tags:                       addrTags,
 		})
@@ -103,10 +109,15 @@ func (engine *Engine) ScanUnattachedVolumes(ctx context.Context) ([]Finding, int
 			}
 			sizeGiB := aws.ToInt32(vol.Size)
 			findings = append(findings, Finding{
-				ResourceType:               "ebs",
-				ResourceID:                 volID,
-				Action:                     "delete_ebs",
-				Reason:                     "Unattached EBS volume",
+				ResourceType: "ebs",
+				ResourceID:   volID,
+				Action:       "delete_ebs",
+				Reason:       "Unattached EBS volume",
+				Evidence:     fmt.Sprintf("ebs %s state=available size=%dGiB attachments=0", volID, sizeGiB),
+				NextSteps: []string{
+					fmt.Sprintf("aws ec2 describe-volumes --volume-ids %s", volID),
+					fmt.Sprintf("aws ec2 describe-snapshots --filters Name=volume-id,Values=%s", volID),
+				},
 				EstimatedMonthlySavingsUSD: float64(sizeGiB) * 0.08,
 				Tags:                       volTags,
 			})
@@ -149,10 +160,15 @@ func (engine *Engine) ScanIdleInstances(ctx context.Context) ([]Finding, int, er
 
 				if engine.isTargetEnv(instTags) {
 					findings = append(findings, Finding{
-						ResourceType:               "ec2",
-						ResourceID:                 instID,
-						Action:                     "stop_ec2",
-						Reason:                     "Stop ec2",
+						ResourceType: "ec2",
+						ResourceID:   instID,
+						Action:       "stop_ec2",
+						Reason:       "Stop ec2",
+						Evidence:     fmt.Sprintf("ec2 %s state=running env=%s", instID, engine.Config.TargetEnv),
+						NextSteps: []string{
+							fmt.Sprintf("aws ec2 describe-instances --instance-ids %s", instID),
+							fmt.Sprintf("aws ec2 stop-instances --instance-ids %s --dry-run", instID),
+						},
 						EstimatedMonthlySavingsUSD: 6.13,
 						Tags:                       instTags,
 					})

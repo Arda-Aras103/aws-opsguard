@@ -97,6 +97,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, factory e
 	for _, f := range report.Findings {
 		fmt.Fprintf(stdout, "- [%s] %s -> %s ($%.2f/month)\n",
 			f.ResourceType, f.ResourceID, f.Action, f.EstimatedMonthlySavingsUSD)
+		if f.Evidence != "" {
+			fmt.Fprintf(stdout, "    evidence: %s\n", f.Evidence)
+		}
+		for _, step := range f.NextSteps {
+			fmt.Fprintf(stdout, "    next: %s\n", step)
+		}
 	}
 	for _, r := range results {
 		fmt.Fprintf(stdout, "=> [%s] %s -> %s (%s)\n", r.ResourceType, r.ResourceID, r.Status, r.Message)

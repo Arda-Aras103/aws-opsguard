@@ -11,6 +11,8 @@ type Finding struct {
 	ResourceID                 string            `json:"resource_id"`
 	Action                     string            `json:"action"`
 	Reason                     string            `json:"reason"`
+	Evidence                   string            `json:"evidence,omitempty"`
+	NextSteps                  []string          `json:"next_steps,omitempty"`
 	EstimatedMonthlySavingsUSD float64           `json:"estimated_monthly_savings_usd"`
 	Tags                       map[string]string `json:"tags"`
 }

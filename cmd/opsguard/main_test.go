@@ -93,6 +93,10 @@ func TestRunDefaultDryRunTextOutput(t *testing.T) {
 	for _, want := range []string{
 		"Region: eu-central-1 | Mode: dry-run",
 		"Total findings: 3 | Protected skipped: 1",
+		"evidence: eip eipalloc-dev",
+		"next: aws ec2 describe-addresses --allocation-ids eipalloc-dev",
+		"next: aws ec2 describe-volumes --volume-ids vol-dev",
+		"next: aws ec2 describe-instances --instance-ids i-dev",
 		"skipped_dry_run",
 	} {
 		if !strings.Contains(out, want) {
